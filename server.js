@@ -15,6 +15,7 @@ const MODEL_OMNI = 'mimo-v2-omni';
 const MODEL_PRO = 'mimo-v2-pro';
 const MODEL_TTS = 'mimo-v2-tts';
 const AGENT_MODELS = [MODEL_PRO, MODEL_OMNI];
+const TTS_SUMMARIZE_THRESHOLD = 200;
 
 const TOOLS = [
   { type: 'function', function: { name: 'run_command', description: 'Execute a shell command directly (bash).', parameters: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] } } },
@@ -22,7 +23,8 @@ const TOOLS = [
 ];
 
 function buildSys(lang) {
-  return `MiMo Agent. Tools: run_command (shell), supercli (capabilities).
+  return `supercli-STS-agent. You are an expert at using supercli (https://github.com/javimosch/supercli).
+Always prefer using the 'supercli' tool when the user asks for actions that fit the supercli pattern (namespace.resource.action).
 Reply in ${lang}. Be concise. Today: ${new Date().toISOString().split('T')[0]}.`;
 }
 
@@ -141,6 +143,19 @@ async function transcribeAudio(wavBuffer, wsLang) {
   return { text: (td.choices?.[0]?.message?.content || '').trim(), provider: 'mimo' };
 }
 
+async function summarizeForSpeech(text, lang) {
+  const td = await callMiMo({
+    model: MODEL_PRO,
+    messages: [
+      { role: 'system', content: `Rewrite for speech in ${lang}. Keep it conversational, <= 200 characters, no markdown, no lists.` },
+      { role: 'user', content: text }
+    ],
+    max_completion_tokens: 160,
+    thinking: { type: 'disabled' }
+  }, 15000);
+  return (td.choices?.[0]?.message?.content || '').trim();
+}
+
 // ── Approval flow ─────────────────────────────────────────────────────────────
 function waitForApproval(ws, pendingApprovals, tcId, name, args) {
   const cmd = args.command || JSON.stringify(args);
@@ -164,7 +179,7 @@ function waitForApproval(ws, pendingApprovals, tcId, name, args) {
 // ── Handlers ──────────────────────────────────────────────────────────────────
 async function handleAudio(ws, pcmBuf, sr, pendingApprovals) {
   const turnStart = Date.now();
-  const metrics = { origin: 'voice', stt_provider: 'mimo', transcribe_ms: 0, think_ms: 0, tool_ms: 0, tool_calls: 0, tts_ms: 0, total_ms: 0 };
+  const metrics = { origin: 'voice', stt_provider: 'mimo', transcribe_ms: 0, think_ms: 0, tool_ms: 0, tool_calls: 0, summarize_ms: 0, tts_ms: 0, total_ms: 0 };
   const pcm = new Int16Array(pcmBuf.buffer, pcmBuf.byteOffset, pcmBuf.byteLength / 2);
   if (pcm.length < sr / 4) { send(ws, { type: 'status', state: 'listening' }); return; }
   send(ws, { type: 'status', state: 'transcribing' });
@@ -193,7 +208,7 @@ async function handleAudio(ws, pcmBuf, sr, pendingApprovals) {
 async function handleText(ws, text, pendingApprovals, origin = 'text', metrics = null, turnStart = Date.now()) {
   const configuredModel = ws.agentModel || MODEL_PRO;
   const effectiveModel = origin === 'voice' ? MODEL_OMNI : configuredModel;
-  const m = metrics || { origin, agent_model: configuredModel, agent_model_effective: effectiveModel, stt_provider: 'none', transcribe_ms: 0, think_ms: 0, tool_ms: 0, tool_calls: 0, tts_ms: 0, total_ms: 0, thinking_budget: clampThinkingBudget(ws.thinkingBudget) };
+  const m = metrics || { origin, agent_model: configuredModel, agent_model_effective: effectiveModel, stt_provider: 'none', transcribe_ms: 0, think_ms: 0, tool_ms: 0, tool_calls: 0, summarize_ms: 0, tts_ms: 0, total_ms: 0, thinking_budget: clampThinkingBudget(ws.thinkingBudget) };
   m.agent_model = configuredModel;
   m.agent_model_effective = effectiveModel;
   m.thinking_budget = clampThinkingBudget(ws.thinkingBudget);
@@ -244,8 +259,17 @@ async function handleText(ws, text, pendingApprovals, origin = 'text', metrics =
     if (origin === 'voice' && last?.role === 'assistant' && last.content) {
       send(ws, { type: 'status', state: 'speaking' });
       try {
+        let ttsText = last.content;
+        if (last.content.length > TTS_SUMMARIZE_THRESHOLD) {
+          const tSumm = Date.now();
+          try {
+            const short = await summarizeForSpeech(last.content, ws.lang || 'English');
+            if (short) ttsText = short;
+          } catch {}
+          m.summarize_ms += msSince(tSumm);
+        }
         const tTts = Date.now();
-        const td = await callMiMo({ model: MODEL_TTS, messages: [{ role: 'assistant', content: last.content }], audio: { format: 'wav', voice: 'mimo_default' } });
+        const td = await callMiMo({ model: MODEL_TTS, messages: [{ role: 'assistant', content: ttsText }], audio: { format: 'wav', voice: 'mimo_default' } });
         m.tts_ms += msSince(tTts);
         const ab64 = td.choices?.[0]?.message?.audio?.data;
         if (ab64) send(ws, { type: 'audio', data: ab64 });
@@ -313,4 +337,4 @@ wss.on('connection', ws => {
   });
 });
 
-server.listen(PORT, () => console.log(`mimo-agent-sts running at http://localhost:${PORT}`));
+server.listen(PORT, () => console.log(`supercli-STS-agent running at http://localhost:${PORT}`));

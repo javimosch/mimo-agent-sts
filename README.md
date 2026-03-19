@@ -1,6 +1,6 @@
-# mimo-agent-sts
+# supercli-STS-agent
 
-Speech-to-speech web UI agent powered by MiMo with command execution support.
+Speech-to-speech web UI agent designed to highlight and execute **supercli** (https://github.com/javimosch/supercli) commands with MiMo power.
 
 ## Features
 
@@ -8,6 +8,7 @@ Speech-to-speech web UI agent powered by MiMo with command execution support.
 - STT with Groq Whisper fallback to MiMo Omni
 - Text + voice interaction
 - TTS replies for voice turns
+- **Supercli Integration**: Optimized for running `supercli` commands (namespace.resource.action).
 - Command safety guard with approval modes: `Ask`, `Turbo`, `YOLO`
 - Runtime controls for language, agent model, and thinking budget
 - Per-turn latency metrics (`stt`, `think`, `tts`, `tools`, `total`)

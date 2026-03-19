@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>mimo-agent-sts</title>
+  <title>supercli-STS-agent</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <style>
     body{background:#0a0a0f;color:#e2e8f0;font-family:ui-monospace,monospace}
@@ -27,7 +27,7 @@
 <body class="flex flex-col h-screen">
   <header class="flex items-center justify-between px-5 py-3 border-b border-gray-800 bg-gray-950 shrink-0">
     <div class="flex items-center gap-2">
-      <span class="text-lg font-bold text-blue-400">mimo-agent-sts</span>
+      <span class="text-lg font-bold text-blue-400">supercli-STS-agent</span>
       <span class="text-xs px-2 py-0.5 rounded bg-green-900 text-green-300">STS</span>
     </div>
     <div class="flex items-center gap-3">
@@ -165,7 +165,11 @@ function setMetrics(m){
   if(!lat||!m)return;
   const parts=[`total ${m.total_ms||0}ms`,`think ${m.think_ms||0}ms (${m.thinking_budget??'?' }tok)`];
   if(m.agent_model_effective)parts.push(`model ${m.agent_model_effective.replace('mimo-v2-','')}`);
-  if(m.origin==='voice')parts.push(`stt ${m.transcribe_ms||0}ms (${m.stt_provider||'mimo'})`,`tts ${m.tts_ms||0}ms`);
+  if(m.origin==='voice'){
+    parts.push(`stt ${m.transcribe_ms||0}ms (${m.stt_provider||'mimo'})`);
+    if((m.summarize_ms||0)>0)parts.push(`sum ${m.summarize_ms}ms`);
+    parts.push(`tts ${m.tts_ms||0}ms`);
+  }
   if((m.tool_calls||0)>0)parts.push(`tools ${m.tool_calls} (${m.tool_ms||0}ms)`);
   lat.textContent=parts.join(' · ');
 }

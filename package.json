@@ -1,7 +1,7 @@
 {
-  "name": "mimo-agent-sts",
+  "name": "supercli-sts-agent",
   "version": "1.0.0",
-  "description": "Speech-to-speech MiMo web UI agent with command execution",
+  "description": "Speech-to-speech web UI agent for supercli command execution",
   "author": "Javier Leandro Arancibia <arancibiajav@gmail.com>",
   "license": "MIT",
   "repository": {
