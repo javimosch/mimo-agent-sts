@@ -1,5 +1,7 @@
 # supercli-STS-agent
 
+**A Proof of Concept (POC) on top of new MiMo models.**
+
 Speech-to-speech web UI agent designed to highlight and execute **supercli** (https://github.com/javimosch/supercli) commands with MiMo power.
 
 ## Features

@@ -1,7 +1,7 @@
 {
   "name": "supercli-sts-agent",
   "version": "1.0.0",
-  "description": "Speech-to-speech web UI agent for supercli command execution",
+  "description": "POC: Speech-to-speech web UI agent for supercli command execution on top of new MiMo models",
   "author": "Javier Leandro Arancibia <arancibiajav@gmail.com>",
   "license": "MIT",
   "repository": {
