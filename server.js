@@ -4,12 +4,13 @@ const fs = require('fs');
 const path = require('path');
 const { WebSocketServer } = require('ws');
 const crypto = require('crypto');
-
 const ENV = {};
 try { fs.readFileSync(path.join(__dirname, '.env'), 'utf8').split('\n').filter(l => l.trim() && !l.startsWith('#')).forEach(l => { const i = l.indexOf('='); if (i > 0) ENV[l.slice(0, i).trim()] = l.slice(i + 1).trim(); }); } catch {}
 const MIMO_KEY = process.env.MIMO_API_KEY || ENV.MIMO_API_KEY;
+const GROQ_API_KEY = process.env.GROQ_API_KEY || ENV.GROQ_API_KEY;
 const PORT = process.env.PORT || ENV.PORT || 3456;
 const API = 'https://api.xiaomimimo.com/v1/chat/completions';
+const GROQ_STT_API = 'https://api.groq.com/openai/v1/audio/transcriptions';
 const MODEL_OMNI = 'mimo-v2-omni';
 const MODEL_TTS = 'mimo-v2-tts';
 
@@ -19,10 +20,8 @@ const TOOLS = [
 ];
 
 function buildSys(lang) {
-  return `You are MiMo Agent, a voice assistant by Xiaomi. You can run commands on the machine.
-Tools: run_command (direct shell), supercli (structured capabilities).
-Use "supercli help --json" to discover supercli capabilities.
-Always respond in ${lang}. Be concise and conversational. Today is ${new Date().toISOString().split('T')[0]}.`;
+  return `MiMo Agent. Tools: run_command (shell), supercli (capabilities).
+Reply in ${lang}. Be concise. Today: ${new Date().toISOString().split('T')[0]}.`;
 }
 
 // ── Command Safety Guard ──────────────────────────────────────────────────────
@@ -53,6 +52,16 @@ function classifyCommand(cmd) {
 }
 
 function send(ws, data) { if (ws.readyState === 1) ws.send(JSON.stringify(data)); }
+function msSince(t0) { return Date.now() - t0; }
+function clampThinkingBudget(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 2048;
+  return Math.max(0, Math.min(4096, Math.round(n / 256) * 256));
+}
+function thinkingConfig(ws) {
+  const b = clampThinkingBudget(ws.thinkingBudget);
+  return b <= 0 ? { type: 'disabled' } : { type: 'enabled', budget_tokens: b };
+}
 
 function runExec(cmd, timeout = 30000) {
   return new Promise(res => {
@@ -85,6 +94,50 @@ function pcmToWav(pcm, sr) {
   w(36, 'data'); v.setUint32(40, n, true);
   return Buffer.concat([Buffer.from(h), Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength)]);
 }
+function langToIso(lang) {
+  const map = { English: 'en', Español: 'es', 中文: 'zh', 日本語: 'ja', 한국어: 'ko', Français: 'fr', Deutsch: 'de', Português: 'pt', Italiano: 'it', Русский: 'ru' };
+  return map[lang] || '';
+}
+async function transcribeWithGroq(wavBuffer, lang, timeoutMs = 12000) {
+  if (!GROQ_API_KEY) throw new Error('Groq key not configured');
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const fd = new FormData();
+    fd.append('model', 'whisper-large-v3-turbo');
+    fd.append('response_format', 'json');
+    const iso = langToIso(lang);
+    if (iso) fd.append('language', iso);
+    fd.append('file', new Blob([wavBuffer], { type: 'audio/wav' }), 'audio.wav');
+    const r = await fetch(GROQ_STT_API, { method: 'POST', headers: { Authorization: `Bearer ${GROQ_API_KEY}` }, body: fd, signal: ctrl.signal });
+    if (!r.ok) throw new Error(`Groq ${r.status}`);
+    const d = await r.json();
+    return (d.text || '').trim();
+  } finally { clearTimeout(t); }
+}
+
+async function transcribeAudio(wavBuffer, wsLang) {
+  if (GROQ_API_KEY) {
+    try {
+      const text = await transcribeWithGroq(wavBuffer, wsLang);
+      if (text) return { text, provider: 'groq' };
+    } catch {}
+  }
+  const wavB64 = wavBuffer.toString('base64');
+  const td = await callMiMo({
+    model: MODEL_OMNI,
+    messages: [
+      { role: 'system', content: 'Transcribe only. Return exact spoken text, no commentary.' },
+      { role: 'user', content: [
+        { type: 'input_audio', input_audio: { data: `data:audio/wav;base64,${wavB64}` } },
+        { type: 'text', text: 'Transcribe.' }
+      ]}
+    ],
+    max_completion_tokens: 200,
+    thinking: { type: 'disabled' }
+  });
+  return { text: (td.choices?.[0]?.message?.content || '').trim(), provider: 'mimo' };
+}
 
 // ── Approval flow ─────────────────────────────────────────────────────────────
 function waitForApproval(ws, pendingApprovals, tcId, name, args) {
@@ -108,25 +161,19 @@ function waitForApproval(ws, pendingApprovals, tcId, name, args) {
 
 // ── Handlers ──────────────────────────────────────────────────────────────────
 async function handleAudio(ws, pcmBuf, sr, pendingApprovals) {
+  const turnStart = Date.now();
+  const metrics = { origin: 'voice', stt_provider: 'mimo', transcribe_ms: 0, think_ms: 0, tool_ms: 0, tool_calls: 0, tts_ms: 0, total_ms: 0 };
   const pcm = new Int16Array(pcmBuf.buffer, pcmBuf.byteOffset, pcmBuf.byteLength / 2);
   if (pcm.length < sr / 4) { send(ws, { type: 'status', state: 'listening' }); return; }
   send(ws, { type: 'status', state: 'transcribing' });
-  const wavB64 = pcmToWav(pcm, sr).toString('base64');
+  const wavBuffer = pcmToWav(pcm, sr);
 
   try {
-    const td = await callMiMo({
-      model: MODEL_OMNI,
-      messages: [
-        { role: 'system', content: 'You are a speech-to-text engine. Just output the exact text you hear in the audio, nothing else. No commentary, no formatting.' },
-        { role: 'user', content: [
-          { type: 'input_audio', input_audio: { data: `data:audio/wav;base64,${wavB64}` } },
-          { type: 'text', text: 'Transcribe the audio.' }
-        ]}
-      ],
-      max_completion_tokens: 200,
-      thinking: { type: 'disabled' }
-    });
-    const transcription = td.choices?.[0]?.message?.content?.trim() || '';
+    const tTranscribe = Date.now();
+    const stt = await transcribeAudio(wavBuffer, ws.lang || 'English');
+    metrics.transcribe_ms = msSince(tTranscribe);
+    metrics.stt_provider = stt.provider;
+    const transcription = stt.text;
     if (!transcription) { send(ws, { type: 'status', state: 'listening' }); return; }
 
     const lower = transcription.toLowerCase();
@@ -134,21 +181,25 @@ async function handleAudio(ws, pcmBuf, sr, pendingApprovals) {
     if (idx === -1) { send(ws, { type: 'status', state: 'listening' }); return; }
 
     let command = transcription.slice(idx + 4).trim().replace(/^[,:\.\-\s]+/, '').trim();
-    if (!command) { send(ws, { type: 'transcript', text: transcription }); handleText(ws, 'The user said just "mimo" to get your attention. Say hi briefly.', pendingApprovals); return; }
+    if (!command) { send(ws, { type: 'transcript', text: transcription }); handleText(ws, 'The user said just "mimo" to get your attention. Say hi briefly.', pendingApprovals, 'voice', metrics, turnStart).catch(e => console.error('handleText error:', e.message)); return; }
 
     send(ws, { type: 'transcript', text: transcription });
-    handleText(ws, command, pendingApprovals).catch(e => console.error('handleText error:', e.message));
+    handleText(ws, command, pendingApprovals, 'voice', metrics, turnStart).catch(e => console.error('handleText error:', e.message));
   } catch (e) { send(ws, { type: 'error', message: e.message }); send(ws, { type: 'status', state: 'listening' }); }
 }
 
-async function handleText(ws, text, pendingApprovals) {
+async function handleText(ws, text, pendingApprovals, origin = 'text', metrics = null, turnStart = Date.now()) {
+  const m = metrics || { origin, stt_provider: 'none', transcribe_ms: 0, think_ms: 0, tool_ms: 0, tool_calls: 0, tts_ms: 0, total_ms: 0, thinking_budget: clampThinkingBudget(ws.thinkingBudget) };
+  m.thinking_budget = clampThinkingBudget(ws.thinkingBudget);
   send(ws, { type: 'status', state: 'thinking' });
   try {
     const history = [{ role: 'system', content: buildSys(ws.lang || 'English') }, { role: 'user', content: text }];
     let loop = true, round = 0;
     while (loop) {
       round++;
-      const data = await callMiMo({ model: MODEL_OMNI, messages: history, tools: TOOLS, tool_choice: 'auto', max_completion_tokens: 4096, thinking: { type: 'enabled' } });
+      const tThink = Date.now();
+      const data = await callMiMo({ model: MODEL_OMNI, messages: history, tools: TOOLS, tool_choice: 'auto', max_completion_tokens: 4096, thinking: thinkingConfig(ws) });
+      m.think_ms += msSince(tThink);
       const msg = data.choices?.[0]?.message;
       if (!msg) throw new Error('No response');
       if (msg.reasoning_content) send(ws, { type: 'thinking', content: msg.reasoning_content });
@@ -172,7 +223,10 @@ async function handleText(ws, text, pendingApprovals) {
             continue;
           }
 
+          const tTool = Date.now();
           const out = tc.function?.name === 'supercli' ? await runExec(`npx supercli ${args.command}`, 60000) : await runExec(args.command);
+          m.tool_ms += msSince(tTool);
+          m.tool_calls += 1;
           const oStr = [out.stdout, out.stderr].filter(Boolean).join('\n') || '(no output)';
           send(ws, { type: 'tool_result', tool_call_id: tc.id, content: oStr });
           history.push({ role: 'tool', tool_call_id: tc.id, content: oStr });
@@ -181,15 +235,19 @@ async function handleText(ws, text, pendingApprovals) {
       if (round > 10) { loop = false; }
     }
     const last = history[history.length - 1];
-    if (last?.role === 'assistant' && last.content) {
+    if (origin === 'voice' && last?.role === 'assistant' && last.content) {
       send(ws, { type: 'status', state: 'speaking' });
       try {
+        const tTts = Date.now();
         const td = await callMiMo({ model: MODEL_TTS, messages: [{ role: 'assistant', content: last.content }], audio: { format: 'wav', voice: 'mimo_default' } });
+        m.tts_ms += msSince(tTts);
         const ab64 = td.choices?.[0]?.message?.audio?.data;
         if (ab64) send(ws, { type: 'audio', data: ab64 });
       } catch (e) { console.error('TTS error:', e.message); }
     }
   } catch (e) { console.error('handleText error:', e.message); send(ws, { type: 'error', message: e.message }); }
+  m.total_ms = msSince(turnStart);
+  send(ws, { type: 'metrics', metrics: m });
   send(ws, { type: 'status', state: 'listening' });
 }
 
@@ -211,16 +269,18 @@ server.on('upgrade', (req, socket, head) => {
 wss.on('connection', ws => {
   ws.approvalMode = 'turbo';
   ws.lang = 'English';
+  ws.thinkingBudget = 2048;
   const pendingApprovals = new Map();
   send(ws, { type: 'mode', mode: ws.approvalMode });
   send(ws, { type: 'lang', lang: ws.lang });
+  send(ws, { type: 'thinking_budget', budget: ws.thinkingBudget });
   send(ws, { type: 'status', state: 'listening' });
 
   ws.on('message', (data, isBinary) => {
     if (isBinary) { handleAudio(ws, data, 16000, pendingApprovals); return; }
     try {
       const msg = JSON.parse(data.toString());
-      if (msg.type === 'text') handleText(ws, msg.text, pendingApprovals);
+      if (msg.type === 'text') handleText(ws, msg.text, pendingApprovals, 'text');
       if (msg.type === 'set_mode' && ['ask', 'turbo', 'yolo'].includes(msg.mode)) {
         ws.approvalMode = msg.mode;
         send(ws, { type: 'mode', mode: ws.approvalMode });
@@ -228,6 +288,10 @@ wss.on('connection', ws => {
       if (msg.type === 'set_lang' && typeof msg.lang === 'string') {
         ws.lang = msg.lang.slice(0, 30);
         send(ws, { type: 'lang', lang: ws.lang });
+      }
+      if (msg.type === 'set_thinking_budget') {
+        ws.thinkingBudget = clampThinkingBudget(msg.budget);
+        send(ws, { type: 'thinking_budget', budget: ws.thinkingBudget });
       }
       if (msg.type === 'approval' && msg.id && pendingApprovals.has(msg.id)) {
         pendingApprovals.get(msg.id)({ approved: !!msg.approved, risk: msg.approved ? 'risky' : 'denied' });
