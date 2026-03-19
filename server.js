@@ -18,10 +18,12 @@ const TOOLS = [
   { type: 'function', function: { name: 'supercli', description: 'Run a supercli command (namespace.resource.action).', parameters: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] } } }
 ];
 
-const SYS = `You are MiMo Agent, a voice assistant by Xiaomi. You can run commands on the machine.
+function buildSys(lang) {
+  return `You are MiMo Agent, a voice assistant by Xiaomi. You can run commands on the machine.
 Tools: run_command (direct shell), supercli (structured capabilities).
 Use "supercli help --json" to discover supercli capabilities.
-Be concise and conversational. Today is ${new Date().toISOString().split('T')[0]}.`;
+Always respond in ${lang}. Be concise and conversational. Today is ${new Date().toISOString().split('T')[0]}.`;
+}
 
 // ── Command Safety Guard ──────────────────────────────────────────────────────
 const DESTRUCTIVE = [
@@ -59,10 +61,17 @@ function runExec(cmd, timeout = 30000) {
   });
 }
 
-async function callMiMo(body) {
-  const r = await fetch(API, { method: 'POST', headers: { 'api-key': MIMO_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  if (!r.ok) throw new Error(`MiMo API ${r.status}: ${await r.text()}`);
-  return r.json();
+async function callMiMo(body, timeoutMs = 30000) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const r = await fetch(API, { method: 'POST', headers: { 'api-key': MIMO_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: ctrl.signal });
+    if (!r.ok) { const errText = await r.text(); throw new Error(`MiMo API ${r.status}: ${errText.slice(0, 200)}`); }
+    return r.json();
+  } catch (e) {
+    if (e.name === 'AbortError') throw new Error('MiMo API timeout (30s)');
+    throw new Error(`MiMo API error: ${e.message}`);
+  } finally { clearTimeout(t); }
 }
 
 function pcmToWav(pcm, sr) {
@@ -135,7 +144,7 @@ async function handleAudio(ws, pcmBuf, sr, pendingApprovals) {
 async function handleText(ws, text, pendingApprovals) {
   send(ws, { type: 'status', state: 'thinking' });
   try {
-    const history = [{ role: 'system', content: SYS }, { role: 'user', content: text }];
+    const history = [{ role: 'system', content: buildSys(ws.lang || 'English') }, { role: 'user', content: text }];
     let loop = true, round = 0;
     while (loop) {
       round++;
@@ -201,8 +210,10 @@ server.on('upgrade', (req, socket, head) => {
 });
 wss.on('connection', ws => {
   ws.approvalMode = 'turbo';
+  ws.lang = 'English';
   const pendingApprovals = new Map();
   send(ws, { type: 'mode', mode: ws.approvalMode });
+  send(ws, { type: 'lang', lang: ws.lang });
   send(ws, { type: 'status', state: 'listening' });
 
   ws.on('message', (data, isBinary) => {
@@ -213,6 +224,10 @@ wss.on('connection', ws => {
       if (msg.type === 'set_mode' && ['ask', 'turbo', 'yolo'].includes(msg.mode)) {
         ws.approvalMode = msg.mode;
         send(ws, { type: 'mode', mode: ws.approvalMode });
+      }
+      if (msg.type === 'set_lang' && typeof msg.lang === 'string') {
+        ws.lang = msg.lang.slice(0, 30);
+        send(ws, { type: 'lang', lang: ws.lang });
       }
       if (msg.type === 'approval' && msg.id && pendingApprovals.has(msg.id)) {
         pendingApprovals.get(msg.id)({ approved: !!msg.approved, risk: msg.approved ? 'risky' : 'denied' });
