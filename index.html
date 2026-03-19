@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>mimo-agent</title>
+  <title>mimo-agent-sts</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <style>
     body{background:#0a0a0f;color:#e2e8f0;font-family:ui-monospace,monospace}
@@ -27,10 +27,14 @@
 <body class="flex flex-col h-screen">
   <header class="flex items-center justify-between px-5 py-3 border-b border-gray-800 bg-gray-950 shrink-0">
     <div class="flex items-center gap-2">
-      <span class="text-lg font-bold text-blue-400">mimo-agent</span>
+      <span class="text-lg font-bold text-blue-400">mimo-agent-sts</span>
       <span class="text-xs px-2 py-0.5 rounded bg-green-900 text-green-300">STS</span>
     </div>
     <div class="flex items-center gap-3">
+      <select id="model-sel" onchange="setAgentModel(this.value)" class="bg-gray-800 text-gray-300 text-xs border border-gray-700 rounded px-2 py-1 cursor-pointer" title="Agent model">
+        <option value="mimo-v2-pro">pro</option>
+        <option value="mimo-v2-omni">omni</option>
+      </select>
       <select id="lang-sel" onchange="setLang(this.value)" class="bg-gray-800 text-gray-300 text-xs border border-gray-700 rounded px-2 py-1 cursor-pointer" title="Response language">
         <option value="English">EN</option>
         <option value="Español">ES</option>
@@ -43,6 +47,11 @@
         <option value="Italiano">IT</option>
         <option value="Русский">RU</option>
       </select>
+      <div class="flex items-center gap-1">
+        <span class="text-xs text-gray-500">think</span>
+        <input id="think-range" type="range" min="0" max="4096" step="256" value="2048" onchange="setThinkingBudget(this.value)" class="w-16 h-1 accent-blue-500 cursor-pointer">
+        <span id="think-val" class="text-xs text-gray-400 w-8 text-right">2048</span>
+      </div>
       <div class="flex gap-1" id="mode-sel">
         <button class="mode-btn text-red-400" data-mode="ask" onclick="setMode('ask')">Ask</button>
         <button class="mode-btn text-orange-400" data-mode="turbo" onclick="setMode('turbo')">Turbo</button>
@@ -89,6 +98,8 @@ const SR=16000,SPEAK_TH=0.02,SILE_TH=0.01,SILE_MAX=800,MAX_REC=60000;
 
 function setMode(m){if(!ws||ws.readyState!==1)return;ws.send(JSON.stringify({type:'set_mode',mode:m}))}
 function setLang(l){if(!ws||ws.readyState!==1)return;ws.send(JSON.stringify({type:'set_lang',lang:l}))}
+function setAgentModel(model){if(!ws||ws.readyState!==1)return;ws.send(JSON.stringify({type:'set_agent_model',model}))}
+function setThinkingBudget(v){const n=Number(v)||0;const val=Math.max(0,Math.min(4096,Math.round(n/256)*256));const tv=$('think-val'),tr=$('think-range');if(tv)tv.textContent=val;if(tr)tr.value=val;if(!ws||ws.readyState!==1)return;ws.send(JSON.stringify({type:'set_thinking_budget',budget:val}))}
 function updateModeUI(m){document.querySelectorAll('.mode-btn').forEach(b=>b.classList.toggle('active',b.dataset.mode===m))}
 function respondApproval(ok){
   if(!pendingApprovalId||!ws||ws.readyState!==1)return;
@@ -152,7 +163,8 @@ function drawWf(){
 function setSts(t,c){sts.textContent=t;dot.className='w-2 h-2 rounded-full '+(c||'bg-gray-500')}
 function setMetrics(m){
   if(!lat||!m)return;
-  const parts=[`total ${m.total_ms||0}ms`,`think ${m.think_ms||0}ms`];
+  const parts=[`total ${m.total_ms||0}ms`,`think ${m.think_ms||0}ms (${m.thinking_budget??'?' }tok)`];
+  if(m.agent_model_effective)parts.push(`model ${m.agent_model_effective.replace('mimo-v2-','')}`);
   if(m.origin==='voice')parts.push(`stt ${m.transcribe_ms||0}ms (${m.stt_provider||'mimo'})`,`tts ${m.tts_ms||0}ms`);
   if((m.tool_calls||0)>0)parts.push(`tools ${m.tool_calls} (${m.tool_ms||0}ms)`);
   lat.textContent=parts.join(' · ');
@@ -180,6 +192,8 @@ function conn(){
       case'error':mkAsst('**Error:** '+E(d.message));break;
       case'mode':updateModeUI(d.mode);break;
       case'lang':{const sel=$('lang-sel');if(sel)sel.value=d.lang;break;}
+      case'agent_model':{const sel=$('model-sel');if(sel)sel.value=d.model;break;}
+      case'thinking_budget':{const tr=$('think-range'),tv=$('think-val');if(tr)tr.value=d.budget;if(tv)tv.textContent=d.budget;break;}
       case'cmd_approval':showApproval(d);break;
       case'blocked':setOut(d.tool_call_id,'🚫 BLOCKED: '+d.message);break;
       case'metrics':setMetrics(d.metrics);break;

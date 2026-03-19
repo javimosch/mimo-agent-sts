@@ -1,7 +1,13 @@
 {
-  "name": "mimo-agent",
+  "name": "mimo-agent-sts",
   "version": "1.0.0",
-  "description": "MiMo agent web UI with supercli command execution",
+  "description": "Speech-to-speech MiMo web UI agent with command execution",
+  "author": "Javier Leandro Arancibia <arancibiajav@gmail.com>",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git@github.com:javimosch/mimo-agent-sts.git"
+  },
   "main": "server.js",
   "scripts": {
     "start": "node server.js"

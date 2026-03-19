@@ -12,7 +12,9 @@ const PORT = process.env.PORT || ENV.PORT || 3456;
 const API = 'https://api.xiaomimimo.com/v1/chat/completions';
 const GROQ_STT_API = 'https://api.groq.com/openai/v1/audio/transcriptions';
 const MODEL_OMNI = 'mimo-v2-omni';
+const MODEL_PRO = 'mimo-v2-pro';
 const MODEL_TTS = 'mimo-v2-tts';
+const AGENT_MODELS = [MODEL_PRO, MODEL_OMNI];
 
 const TOOLS = [
   { type: 'function', function: { name: 'run_command', description: 'Execute a shell command directly (bash).', parameters: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] } } },
@@ -189,7 +191,11 @@ async function handleAudio(ws, pcmBuf, sr, pendingApprovals) {
 }
 
 async function handleText(ws, text, pendingApprovals, origin = 'text', metrics = null, turnStart = Date.now()) {
-  const m = metrics || { origin, stt_provider: 'none', transcribe_ms: 0, think_ms: 0, tool_ms: 0, tool_calls: 0, tts_ms: 0, total_ms: 0, thinking_budget: clampThinkingBudget(ws.thinkingBudget) };
+  const configuredModel = ws.agentModel || MODEL_PRO;
+  const effectiveModel = origin === 'voice' ? MODEL_OMNI : configuredModel;
+  const m = metrics || { origin, agent_model: configuredModel, agent_model_effective: effectiveModel, stt_provider: 'none', transcribe_ms: 0, think_ms: 0, tool_ms: 0, tool_calls: 0, tts_ms: 0, total_ms: 0, thinking_budget: clampThinkingBudget(ws.thinkingBudget) };
+  m.agent_model = configuredModel;
+  m.agent_model_effective = effectiveModel;
   m.thinking_budget = clampThinkingBudget(ws.thinkingBudget);
   send(ws, { type: 'status', state: 'thinking' });
   try {
@@ -198,7 +204,7 @@ async function handleText(ws, text, pendingApprovals, origin = 'text', metrics =
     while (loop) {
       round++;
       const tThink = Date.now();
-      const data = await callMiMo({ model: MODEL_OMNI, messages: history, tools: TOOLS, tool_choice: 'auto', max_completion_tokens: 4096, thinking: thinkingConfig(ws) });
+      const data = await callMiMo({ model: effectiveModel, messages: history, tools: TOOLS, tool_choice: 'auto', max_completion_tokens: 4096, thinking: thinkingConfig(ws) });
       m.think_ms += msSince(tThink);
       const msg = data.choices?.[0]?.message;
       if (!msg) throw new Error('No response');
@@ -269,10 +275,12 @@ server.on('upgrade', (req, socket, head) => {
 wss.on('connection', ws => {
   ws.approvalMode = 'turbo';
   ws.lang = 'English';
+  ws.agentModel = MODEL_PRO;
   ws.thinkingBudget = 2048;
   const pendingApprovals = new Map();
   send(ws, { type: 'mode', mode: ws.approvalMode });
   send(ws, { type: 'lang', lang: ws.lang });
+  send(ws, { type: 'agent_model', model: ws.agentModel, options: AGENT_MODELS });
   send(ws, { type: 'thinking_budget', budget: ws.thinkingBudget });
   send(ws, { type: 'status', state: 'listening' });
 
@@ -289,6 +297,10 @@ wss.on('connection', ws => {
         ws.lang = msg.lang.slice(0, 30);
         send(ws, { type: 'lang', lang: ws.lang });
       }
+      if (msg.type === 'set_agent_model' && AGENT_MODELS.includes(msg.model)) {
+        ws.agentModel = msg.model;
+        send(ws, { type: 'agent_model', model: ws.agentModel, options: AGENT_MODELS });
+      }
       if (msg.type === 'set_thinking_budget') {
         ws.thinkingBudget = clampThinkingBudget(msg.budget);
         send(ws, { type: 'thinking_budget', budget: ws.thinkingBudget });
@@ -301,4 +313,4 @@ wss.on('connection', ws => {
   });
 });
 
-server.listen(PORT, () => console.log(`mimo-agent STS running at http://localhost:${PORT}`));
+server.listen(PORT, () => console.log(`mimo-agent-sts running at http://localhost:${PORT}`));
