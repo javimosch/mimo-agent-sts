@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>mimo-agent</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body{background:#0a0a0f;color:#e2e8f0;font-family:ui-monospace,monospace}
+    ::-webkit-scrollbar{width:6px}::-webkit-scrollbar-track{background:transparent}::-webkit-scrollbar-thumb{background:#333;border-radius:3px}
+    .think{color:#6b7280;font-style:italic;font-size:.82rem;border-left:2px solid #374151;padding-left:8px;margin:4px 0}
+    .card{background:#111827;border:1px solid #1e293b;border-radius:6px;margin:6px 0;font-size:.82rem}
+    .card-h{padding:6px 10px;border-bottom:1px solid #1e293b;display:flex;justify-content:space-between;align-items:center}
+    .card-b{padding:8px 10px;max-height:300px;overflow-y:auto}.card-b pre{margin:0;white-space:pre-wrap;word-break:break-word}
+    .err{color:#f87171}.ok{color:#4ade80}
+    #msgs{scroll-behavior:smooth}
+    #inp:focus{outline:none;box-shadow:0 0 0 2px #3b82f6}
+    @keyframes pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.15)}}
+    .mic-active{animation:pulse .8s ease-in-out infinite}
+  </style>
+</head>
+<body class="flex flex-col h-screen">
+  <header class="flex items-center justify-between px-5 py-3 border-b border-gray-800 bg-gray-950 shrink-0">
+    <div class="flex items-center gap-2">
+      <span class="text-lg font-bold text-blue-400">mimo-agent</span>
+      <span class="text-xs px-2 py-0.5 rounded bg-green-900 text-green-300">STS</span>
+    </div>
+    <div class="flex items-center gap-2">
+      <span id="dot" class="w-2 h-2 rounded-full bg-gray-500"></span>
+      <span id="sts" class="text-xs text-gray-500">connecting...</span>
+    </div>
+  </header>
+  <main class="flex-1 flex flex-col overflow-hidden">
+    <div class="flex items-center justify-center py-6 shrink-0">
+      <button id="mic" class="w-20 h-20 rounded-full bg-gray-800 border-2 border-gray-600 flex items-center justify-center transition-all hover:border-blue-500 active:scale-95 select-none" title="Push to talk (or let VAD auto-detect)">
+        <svg id="mic-icon" class="w-8 h-8 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z"/></svg>
+      </button>
+    </div>
+    <canvas id="wf" class="w-full h-12 shrink-0"></canvas>
+    <div id="msgs" class="flex-1 overflow-y-auto px-5 py-2 space-y-3"></div>
+  </main>
+  <footer class="border-t border-gray-800 bg-gray-950 px-5 py-3 shrink-0">
+    <div class="flex gap-2 items-end">
+      <textarea id="inp" rows="1" placeholder="Type a message..." class="flex-1 resize-none bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-sm text-gray-100 placeholder-gray-500" style="max-height:140px"></textarea>
+      <button id="btn" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors h-[38px]">Send</button>
+    </div>
+  </footer>
+<script>
+const E=s=>{const d=document.createElement('div');d.textContent=s;return d.innerHTML};
+function hl(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}
+function md(t){return t.replace(/```(\w*)\n([\s\S]*?)```/g,(_,l,c)=>'<pre class="bg-gray-900 rounded p-2 my-1 overflow-x-auto text-xs"><code class="text-green-300">'+hl(c)+'</code></pre>').replace(/`([^`]+)`/g,(_,c)=>'<code class="bg-gray-800 px-1 rounded text-green-300 text-xs">'+hl(c)+'</code>').replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>').replace(/\n/g,'<br>')}
+const $=id=>document.getElementById(id),msgs=$('msgs'),inp=$('inp'),btn=$('btn'),sts=$('sts'),dot=$('dot'),micBtn=$('mic'),micIcon=$('mic-icon'),wfC=$('wf'),wfX=wfC.getContext('2d');
+let ws,H=[],audioCtx,analyser,procNode,micStream,recording=false,recBuf=[],silenceMs=0,hasSpoken=false,rmsHist=[],smRms=0;
+const SR=16000,SPEAK_TH=0.02,SILE_TH=0.01,SILE_MAX=800,MAX_REC=60000;
+
+async function startAudio(){
+  try{
+    micStream=await navigator.mediaDevices.getUserMedia({audio:{sampleRate:SR,channelCount:1}});
+    audioCtx=new(window.AudioContext||window.webkitAudioContext)({sampleRate:SR});
+    const src=audioCtx.createMediaStreamSource(micStream);
+    analyser=audioCtx.createAnalyser();analyser.fftSize=256;src.connect(analyser);
+    procNode=audioCtx.createScriptProcessor(4096,1,1);
+    src.connect(procNode);procNode.connect(audioCtx.destination);
+    procNode.onaudioprocess=e=>{
+      const s=e.inputBuffer.getChannelData(0);drawWf();vad(s);
+      if(recording){recBuf.push(new Float32Array(s));if(recBuf.length*4096/SR>MAX_REC)stopRec()}
+    };
+    setSts('listening','#22c55e');
+  }catch(e){setSts('mic denied','#ef4444');console.error(e)}
+}
+
+function vad(samples){
+  let sum=0;for(let i=0;i<samples.length;i++)sum+=samples[i]*samples[i];
+  const rms=Math.sqrt(sum/samples.length);
+  smRms=0.3*smRms+0.7*rms;rmsHist.push(smRms);if(rmsHist.length>300)rmsHist.shift();
+  if(!recording){if(smRms>SPEAK_TH)startRec()}
+  else{if(smRms>SILE_TH){hasSpoken=true;silenceMs=0}else if(hasSpoken){silenceMs+=4096/SR*1000;if(silenceMs>SILE_MAX)stopRec()}}
+}
+
+function startRec(){recording=true;recBuf=[];silenceMs=0;hasSpoken=false;micBtn.classList.add('ring-2','ring-red-500','mic-active');micIcon.classList.remove('text-gray-400');micIcon.classList.add('text-red-400')}
+
+function stopRec(){
+  recording=false;micBtn.classList.remove('ring-2','ring-red-500','mic-active');micIcon.classList.add('text-gray-400');micIcon.classList.remove('text-red-400');
+  if(!recBuf.length||!ws||ws.readyState!==1)return;
+  let tl=0;recBuf.forEach(b=>tl+=b.length);
+  const pcm=new Float32Array(tl);let off=0;recBuf.forEach(b=>{pcm.set(b,off);off+=b.length});
+  const i16=new Int16Array(pcm.length);for(let i=0;i<pcm.length;i++){const s=Math.max(-1,Math.min(1,pcm[i]));i16[i]=s<0?s*0x8000:s*0x7FFF}
+  ws.send(i16.buffer);
+}
+
+function playB64(b64){
+  if(!audioCtx)return;const raw=atob(b64),buf=new Uint8Array(raw.length);
+  for(let i=0;i<raw.length;i++)buf[i]=raw.charCodeAt(i);
+  audioCtx.decodeAudioData(buf.buffer).then(ab=>{const src=audioCtx.createBufferSource();src.buffer=ab;src.connect(audioCtx.destination);src.start()}).catch(()=>{});
+}
+
+function drawWf(){
+  if(!analyser)return;const d=new Uint8Array(analyser.frequencyBinCount);analyser.getByteTimeDomainData(d);
+  const w=wfC.width=wfC.offsetWidth,h=wfC.height=wfC.offsetHeight;wfX.clearRect(0,0,w,h);
+  wfX.strokeStyle='#3b82f6';wfX.lineWidth=2;wfX.beginPath();
+  const sl=w/d.length;let x=0;
+  for(let i=0;i<d.length;i++){const y=d[i]/128*h/2;i===0?wfX.moveTo(x,y):wfX.lineTo(x,y);x+=sl}
+  wfX.lineTo(w,h/2);wfX.stroke();
+}
+
+function setSts(t,c){sts.textContent=t;dot.className='w-2 h-2 rounded-full '+(c||'bg-gray-500')}
+
+function conn(){
+  ws=new WebSocket('ws://'+location.host+'/ws');
+  ws.onopen=()=>startAudio();
+  ws.onclose=()=>{setSts('disconnected','#ef4444');setTimeout(conn,3000)};
+  ws.onerror=()=>setSts('error','#ef4444');
+  ws.onmessage=e=>{
+    let d;try{d=JSON.parse(e.data)}catch{return}
+    switch(d.type){
+      case'status':
+        if(d.state==='listening')setSts('listening','#22c55e');
+        else if(d.state==='thinking')setSts('thinking','#3b82f6');
+        else if(d.state==='speaking')setSts('speaking','#f59e0b');
+        break;
+      case'thinking':{let c=document.querySelector('.think:last-of-type');if(!c){const m=mkAsst('');c=document.createElement('div');c.className='think';m.querySelector('.msg').appendChild(c)}c.innerHTML+=d.content;break}
+      case'content':mkAsst(d.content);break;
+      case'tool_call':mkCard(d.id,d.arguments);break;
+      case'tool_result':setOut(d.tool_call_id,d.content);break;
+      case'audio':playB64(d.data);break;
+      case'error':mkAsst('**Error:** '+E(d.message));break;
+    }
+    sc();
+  };
+}
+
+function addM(role,txt){const d=document.createElement('div');d.className='flex'+(role==='user'?' justify-end':'');const b=document.createElement('div');b.className='max-w-[85%] rounded-lg px-4 py-2'+(role==='user'?' bg-blue-600 text-white':' bg-gray-800 text-gray-100');b.innerHTML='<div class="msg text-sm leading-relaxed">'+md(txt)+'</div>';d.appendChild(b);msgs.appendChild(d);sc();return d}
+function mkAsst(t){const d=addM('assistant',t);H.push({role:'assistant',content:d.querySelector('.msg')?.textContent||''});return d}
+function mkCard(id,a){const c=document.createElement('div');c.className='card';c.id='tc-'+id;const cmd=a.command||JSON.stringify(a);c.innerHTML='<div class="card-h"><span class="text-blue-400 text-xs">$ '+E(cmd)+'</span><button class="text-gray-500 hover:text-white text-xs" onclick="navigator.clipboard.writeText(this.closest(\'.card\').querySelector(\'.card-b pre\').textContent)">copy</button></div><div class="card-b"><pre class="text-gray-300"><span class="text-gray-500">running...</span></pre></div>';msgs.appendChild(c);sc()}
+function setOut(id,t){const c=document.getElementById('tc-'+id);if(!c)return;const p=c.querySelector('.card-b pre');if(!p)return;let h='';for(const l of t.split('\n')){if(l.startsWith('EXIT:'))h+='<span class="'+(l.includes('0')?'ok':'err')+'">'+E(l)+'</span>\n';else h+=E(l)+'\n'}p.innerHTML=h}
+function sc(){msgs.scrollTop=msgs.scrollHeight}
+
+function sendText(){const t=inp.value.trim();if(!t||!ws||ws.readyState!==1)return;addM('user',t);H.push({role:'user',content:t});ws.send(JSON.stringify({type:'text',text:t}));inp.value='';inp.style.height='auto'}
+btn.addEventListener('click',sendText);
+inp.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();sendText()}});
+inp.addEventListener('input',()=>{inp.style.height='auto';inp.style.height=Math.min(inp.scrollHeight,140)+'px'});
+micBtn.addEventListener('mousedown',e=>{e.preventDefault();if(audioCtx?.state==='suspended')audioCtx.resume();if(!recording&&procNode)startRec()});
+micBtn.addEventListener('mouseup',()=>{if(recording)stopRec()});
+micBtn.addEventListener('mouseleave',()=>{if(recording)stopRec()});
+micBtn.addEventListener('touchstart',e=>{e.preventDefault();if(audioCtx?.state==='suspended')audioCtx.resume();if(!recording&&procNode)startRec()});
+micBtn.addEventListener('touchend',()=>{if(recording)stopRec()});
+conn();
+</script>
+</body>
+</html>
