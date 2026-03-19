@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>supercli-STS-agent | Voice-Powered Command Execution</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&family=Fira+Code:wght@400;500&display=swap');
+        body { font-family: 'Inter', sans-serif; }
+        .code-font { font-family: 'Fira Code', monospace; }
+        .gradient-text {
+            background: linear-gradient(90deg, #60a5fa, #a78bfa);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+    </style>
+</head>
+<body class="bg-[#0a0a0f] text-gray-200">
+
+    <!-- Hero Section -->
+    <nav class="flex justify-between items-center px-8 py-6 max-w-7xl mx-auto">
+        <div class="flex items-center gap-2">
+            <div class="w-8 h-8 bg-blue-600 rounded-lg flex items-center justify-center font-bold text-white">S</div>
+            <span class="text-xl font-bold tracking-tight">supercli-STS-agent</span>
+        </div>
+        <div class="flex gap-6 text-sm font-medium text-gray-400">
+            <a href="https://github.com/javimosch/supercli" class="hover:text-white transition-colors">supercli</a>
+            <a href="https://github.com/javimosch/mimo-agent-sts" class="hover:text-white transition-colors">GitHub</a>
+        </div>
+    </nav>
+
+    <main class="max-w-7xl mx-auto px-8 pt-20 pb-32">
+        <div class="grid lg:grid-cols-2 gap-12 items-center">
+            <div>
+                <h1 class="text-5xl lg:text-7xl font-bold leading-tight mb-6">
+                    Command your infrastructure with <span class="gradient-text">Voice</span>.
+                </h1>
+                <p class="text-xl text-gray-400 mb-8 leading-relaxed">
+                    The ultimate Speech-to-Speech agent for <span class="text-blue-400 font-semibold">supercli</span>. 
+                    Execute complex commands, manage namespaces, and interact with your resources using natural language.
+                </p>
+                <div class="flex flex-wrap gap-4">
+                    <a href="https://github.com/javimosch/mimo-agent-sts" class="bg-blue-600 hover:bg-blue-700 text-white px-8 py-4 rounded-xl font-semibold transition-all flex items-center gap-2">
+                        Get Started
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"/></svg>
+                    </a>
+                    <a href="#features" class="bg-gray-800 hover:bg-gray-700 text-white px-8 py-4 rounded-xl font-semibold transition-all">
+                        Learn More
+                    </a>
+                </div>
+            </div>
+
+            <div class="relative">
+                <div class="absolute -inset-1 bg-gradient-to-r from-blue-600 to-purple-600 rounded-2xl blur opacity-25"></div>
+                <div class="relative bg-gray-900 border border-gray-800 rounded-2xl p-6 shadow-2xl">
+                    <div class="flex gap-2 mb-4">
+                        <div class="w-3 h-3 rounded-full bg-red-500"></div>
+                        <div class="w-3 h-3 rounded-full bg-yellow-500"></div>
+                        <div class="w-3 h-3 rounded-full bg-green-500"></div>
+                    </div>
+                    <div class="code-font text-sm space-y-3">
+                        <p class="text-gray-500">// supercli-STS-agent in action</p>
+                        <p><span class="text-green-400">User:</span> "mimo, use supercli to list all users in the production namespace"</p>
+                        <p class="text-blue-400">Agent: [Thinking...]</p>
+                        <p class="text-purple-400">Executing: <code class="bg-gray-800 px-2 py-1 rounded">npx supercli auth.user.list --ns production</code></p>
+                        <div class="bg-black/50 p-4 rounded-lg border border-gray-800 mt-2">
+                            <p class="text-gray-400">ID | Name | Email</p>
+                            <p class="text-gray-400">---|------|------</p>
+                            <p class="text-gray-400">1  | Admin| admin@example.com</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Features -->
+        <section id="features" class="mt-40 grid md:grid-cols-3 gap-8">
+            <div class="p-8 bg-gray-900/50 border border-gray-800 rounded-2xl hover:border-blue-500/50 transition-colors">
+                <div class="w-12 h-12 bg-blue-600/20 text-blue-500 rounded-lg flex items-center justify-center mb-6">
+                    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z"/></svg>
+                </div>
+                <h3 class="text-xl font-bold mb-4">True Speech-to-Speech</h3>
+                <p class="text-gray-400">Powered by MiMo Omni for ultra-low latency voice interaction. No typing required.</p>
+            </div>
+            <div class="p-8 bg-gray-900/50 border border-gray-800 rounded-2xl hover:border-purple-500/50 transition-colors">
+                <div class="w-12 h-12 bg-purple-600/20 text-purple-500 rounded-lg flex items-center justify-center mb-6">
+                    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
+                </div>
+                <h3 class="text-xl font-bold mb-4">Supercli Native</h3>
+                <p class="text-gray-400">Deeply integrated with <a href="https://github.com/javimosch/supercli" class="text-blue-400 underline">supercli</a>. Understands namespaces, resources, and actions out of the box.</p>
+            </div>
+            <div class="p-8 bg-gray-900/50 border border-gray-800 rounded-2xl hover:border-green-500/50 transition-colors">
+                <div class="w-12 h-12 bg-green-600/20 text-green-500 rounded-lg flex items-center justify-center mb-6">
+                    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg>
+                </div>
+                <h3 class="text-xl font-bold mb-4">Safety First</h3>
+                <p class="text-gray-400">Multi-level approval modes (Ask, Turbo, YOLO) ensure you never run a destructive command by accident.</p>
+            </div>
+        </section>
+
+        <!-- Promotion of supercli -->
+        <section class="mt-40 bg-gradient-to-br from-blue-900/20 to-purple-900/20 rounded-3xl p-12 border border-blue-500/20">
+            <div class="max-w-3xl">
+                <h2 class="text-3xl font-bold mb-6">Powered by supercli</h2>
+                <p class="text-lg text-gray-300 mb-8 leading-relaxed">
+                    supercli is the extensible command-line interface that powers this agent. 
+                    By defining your capabilities in a structured way, supercli-STS-agent can automatically 
+                    discover and execute them via voice.
+                </p>
+                <a href="https://github.com/javimosch/supercli" class="text-blue-400 font-semibold flex items-center gap-2 hover:text-blue-300 transition-colors">
+                    Explore supercli on GitHub
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/></svg>
+                </a>
+            </div>
+        </section>
+    </main>
+
+    <footer class="border-t border-gray-800 py-12 px-8 text-center text-gray-500 text-sm">
+        <p>© 2026 supercli-STS-agent. Built with MiMo.</p>
+    </footer>
+
+</body>
+</html>
