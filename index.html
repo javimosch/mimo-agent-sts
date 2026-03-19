@@ -31,6 +31,18 @@
       <span class="text-xs px-2 py-0.5 rounded bg-green-900 text-green-300">STS</span>
     </div>
     <div class="flex items-center gap-3">
+      <select id="lang-sel" onchange="setLang(this.value)" class="bg-gray-800 text-gray-300 text-xs border border-gray-700 rounded px-2 py-1 cursor-pointer" title="Response language">
+        <option value="English">EN</option>
+        <option value="Español">ES</option>
+        <option value="中文">ZH</option>
+        <option value="日本語">JA</option>
+        <option value="한국어">KO</option>
+        <option value="Français">FR</option>
+        <option value="Deutsch">DE</option>
+        <option value="Português">PT</option>
+        <option value="Italiano">IT</option>
+        <option value="Русский">RU</option>
+      </select>
       <div class="flex gap-1" id="mode-sel">
         <button class="mode-btn text-red-400" data-mode="ask" onclick="setMode('ask')">Ask</button>
         <button class="mode-btn text-orange-400" data-mode="turbo" onclick="setMode('turbo')">Turbo</button>
@@ -75,6 +87,7 @@ let ws,H=[],audioCtx,analyser,procNode,micStream,recording=false,recBuf=[],silen
 const SR=16000,SPEAK_TH=0.02,SILE_TH=0.01,SILE_MAX=800,MAX_REC=60000;
 
 function setMode(m){if(!ws||ws.readyState!==1)return;ws.send(JSON.stringify({type:'set_mode',mode:m}))}
+function setLang(l){if(!ws||ws.readyState!==1)return;ws.send(JSON.stringify({type:'set_lang',lang:l}))}
 function updateModeUI(m){document.querySelectorAll('.mode-btn').forEach(b=>b.classList.toggle('active',b.dataset.mode===m))}
 function respondApproval(ok){
   if(!pendingApprovalId||!ws||ws.readyState!==1)return;
@@ -151,13 +164,14 @@ function conn(){
         else if(d.state==='speaking')setSts('speaking','#f59e0b');
         break;
       case'thinking':{let c=document.querySelector('.think:last-of-type');if(!c){const m=mkAsst('');c=document.createElement('div');c.className='think';m.querySelector('.msg').appendChild(c)}c.innerHTML+=d.content;break}
-      case'transcript':addM('user','[voice] '+d.content);break;
+      case'transcript':addM('user','[voice] '+(d.text||d.content||''));break;
       case'content':mkAsst(d.content);break;
       case'tool_call':mkCard(d.id,d.arguments);break;
       case'tool_result':setOut(d.tool_call_id,d.content);break;
       case'audio':playB64(d.data);break;
       case'error':mkAsst('**Error:** '+E(d.message));break;
       case'mode':updateModeUI(d.mode);break;
+      case'lang':{const sel=$('lang-sel');if(sel)sel.value=d.lang;break;}
       case'cmd_approval':showApproval(d);break;
       case'blocked':setOut(d.tool_call_id,'🚫 BLOCKED: '+d.message);break;
     }
