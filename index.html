@@ -50,6 +50,7 @@
       </div>
       <span id="dot" class="w-2 h-2 rounded-full bg-gray-500"></span>
       <span id="sts" class="text-xs text-gray-500">connecting...</span>
+      <span id="lat" class="text-xs text-gray-500"></span>
     </div>
   </header>
   <main class="flex-1 flex flex-col overflow-hidden">
@@ -82,7 +83,7 @@
 const E=s=>{const d=document.createElement('div');d.textContent=s;return d.innerHTML};
 function hl(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}
 function md(t){return t.replace(/```(\w*)\n([\s\S]*?)```/g,(_,l,c)=>'<pre class="bg-gray-900 rounded p-2 my-1 overflow-x-auto text-xs"><code class="text-green-300">'+hl(c)+'</code></pre>').replace(/`([^`]+)`/g,(_,c)=>'<code class="bg-gray-800 px-1 rounded text-green-300 text-xs">'+hl(c)+'</code>').replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>').replace(/\n/g,'<br>')}
-const $=id=>document.getElementById(id),msgs=$('msgs'),inp=$('inp'),btn=$('btn'),sts=$('sts'),dot=$('dot'),micBtn=$('mic'),micIcon=$('mic-icon'),wfC=$('wf'),wfX=wfC.getContext('2d');
+const $=id=>document.getElementById(id),msgs=$('msgs'),inp=$('inp'),btn=$('btn'),sts=$('sts'),dot=$('dot'),lat=$('lat'),micBtn=$('mic'),micIcon=$('mic-icon'),wfC=$('wf'),wfX=wfC.getContext('2d');
 let ws,H=[],audioCtx,analyser,procNode,micStream,recording=false,recBuf=[],silenceMs=0,hasSpoken=false,rmsHist=[],smRms=0,currentSource=null,pendingApprovalId=null;
 const SR=16000,SPEAK_TH=0.02,SILE_TH=0.01,SILE_MAX=800,MAX_REC=60000;
 
@@ -149,6 +150,13 @@ function drawWf(){
   wfX.lineTo(w,h/2);wfX.stroke();
 }
 function setSts(t,c){sts.textContent=t;dot.className='w-2 h-2 rounded-full '+(c||'bg-gray-500')}
+function setMetrics(m){
+  if(!lat||!m)return;
+  const parts=[`total ${m.total_ms||0}ms`,`think ${m.think_ms||0}ms`];
+  if(m.origin==='voice')parts.push(`stt ${m.transcribe_ms||0}ms (${m.stt_provider||'mimo'})`,`tts ${m.tts_ms||0}ms`);
+  if((m.tool_calls||0)>0)parts.push(`tools ${m.tool_calls} (${m.tool_ms||0}ms)`);
+  lat.textContent=parts.join(' · ');
+}
 function conn(){
   ws=new WebSocket('ws://'+location.host+'/ws');
   ws.onopen=()=>startAudio();
@@ -174,6 +182,7 @@ function conn(){
       case'lang':{const sel=$('lang-sel');if(sel)sel.value=d.lang;break;}
       case'cmd_approval':showApproval(d);break;
       case'blocked':setOut(d.tool_call_id,'🚫 BLOCKED: '+d.message);break;
+      case'metrics':setMetrics(d.metrics);break;
     }
     sc();
   };
