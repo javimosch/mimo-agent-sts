@@ -24,6 +24,7 @@ const TOOLS = [
 
 function buildSys(lang) {
   return `supercli-STS-agent. You are an expert at using supercli (https://github.com/javimosch/supercli).
+This is a Proof of Concept (POC) built on top of new MiMo models.
 Always prefer using the 'supercli' tool when the user asks for actions that fit the supercli pattern (namespace.resource.action).
 Reply in ${lang}. Be concise. Today: ${new Date().toISOString().split('T')[0]}.`;
 }
@@ -179,7 +180,7 @@ function waitForApproval(ws, pendingApprovals, tcId, name, args) {
 // ── Handlers ──────────────────────────────────────────────────────────────────
 async function handleAudio(ws, pcmBuf, sr, pendingApprovals) {
   const turnStart = Date.now();
-  const metrics = { origin: 'voice', stt_provider: 'mimo', transcribe_ms: 0, think_ms: 0, tool_ms: 0, tool_calls: 0, summarize_ms: 0, tts_ms: 0, total_ms: 0 };
+  const metrics = { origin: 'voice', stt_provider: 'mimo', transcribe_ms: 0, agent_ms: 0, tool_ms: 0, tool_calls: 0, summarize_ms: 0, tts_ms: 0, total_ms: 0 };
   const pcm = new Int16Array(pcmBuf.buffer, pcmBuf.byteOffset, pcmBuf.byteLength / 2);
   if (pcm.length < sr / 4) { send(ws, { type: 'status', state: 'listening' }); return; }
   send(ws, { type: 'status', state: 'transcribing' });
@@ -194,11 +195,12 @@ async function handleAudio(ws, pcmBuf, sr, pendingApprovals) {
     if (!transcription) { send(ws, { type: 'status', state: 'listening' }); return; }
 
     const lower = transcription.toLowerCase();
-    const idx = lower.indexOf('mimo');
+    const activationWord = (ws.activationWord || 'mimo').toLowerCase();
+    const idx = lower.indexOf(activationWord);
     if (idx === -1) { send(ws, { type: 'status', state: 'listening' }); return; }
 
-    let command = transcription.slice(idx + 4).trim().replace(/^[,:\.\-\s]+/, '').trim();
-    if (!command) { send(ws, { type: 'transcript', text: transcription }); handleText(ws, 'The user said just "mimo" to get your attention. Say hi briefly.', pendingApprovals, 'voice', metrics, turnStart).catch(e => console.error('handleText error:', e.message)); return; }
+    let command = transcription.slice(idx + activationWord.length).trim().replace(/^[,:\.\-\s]+/, '').trim();
+    if (!command) { send(ws, { type: 'transcript', text: transcription }); handleText(ws, `The user said just "${activationWord}" to get your attention. Say hi briefly.`, pendingApprovals, 'voice', metrics, turnStart).catch(e => console.error('handleText error:', e.message)); return; }
 
     send(ws, { type: 'transcript', text: transcription });
     handleText(ws, command, pendingApprovals, 'voice', metrics, turnStart).catch(e => console.error('handleText error:', e.message));
@@ -208,7 +210,7 @@ async function handleAudio(ws, pcmBuf, sr, pendingApprovals) {
 async function handleText(ws, text, pendingApprovals, origin = 'text', metrics = null, turnStart = Date.now()) {
   const configuredModel = ws.agentModel || MODEL_PRO;
   const effectiveModel = origin === 'voice' ? MODEL_OMNI : configuredModel;
-  const m = metrics || { origin, agent_model: configuredModel, agent_model_effective: effectiveModel, stt_provider: 'none', transcribe_ms: 0, think_ms: 0, tool_ms: 0, tool_calls: 0, summarize_ms: 0, tts_ms: 0, total_ms: 0, thinking_budget: clampThinkingBudget(ws.thinkingBudget) };
+  const m = metrics || { origin, agent_model: configuredModel, agent_model_effective: effectiveModel, stt_provider: 'none', transcribe_ms: 0, agent_ms: 0, tool_ms: 0, tool_calls: 0, summarize_ms: 0, tts_ms: 0, total_ms: 0, thinking_budget: clampThinkingBudget(ws.thinkingBudget) };
   m.agent_model = configuredModel;
   m.agent_model_effective = effectiveModel;
   m.thinking_budget = clampThinkingBudget(ws.thinkingBudget);
@@ -220,7 +222,7 @@ async function handleText(ws, text, pendingApprovals, origin = 'text', metrics =
       round++;
       const tThink = Date.now();
       const data = await callMiMo({ model: effectiveModel, messages: history, tools: TOOLS, tool_choice: 'auto', max_completion_tokens: 4096, thinking: thinkingConfig(ws) });
-      m.think_ms += msSince(tThink);
+      m.agent_ms += msSince(tThink);
       const msg = data.choices?.[0]?.message;
       if (!msg) throw new Error('No response');
       if (msg.reasoning_content) send(ws, { type: 'thinking', content: msg.reasoning_content });
@@ -253,7 +255,8 @@ async function handleText(ws, text, pendingApprovals, origin = 'text', metrics =
           history.push({ role: 'tool', tool_call_id: tc.id, content: oStr });
         }
       }
-      if (round > 10) { loop = false; }
+      const maxSteps = ws.maxSteps || Infinity;
+      if (round >= maxSteps) { loop = false; }
     }
     const last = history[history.length - 1];
     if (origin === 'voice' && last?.role === 'assistant' && last.content) {
@@ -301,11 +304,15 @@ wss.on('connection', ws => {
   ws.lang = 'English';
   ws.agentModel = MODEL_PRO;
   ws.thinkingBudget = 2048;
+  ws.activationWord = 'mimo';
+  ws.maxSteps = 0;  // 0 = unlimited
   const pendingApprovals = new Map();
   send(ws, { type: 'mode', mode: ws.approvalMode });
   send(ws, { type: 'lang', lang: ws.lang });
   send(ws, { type: 'agent_model', model: ws.agentModel, options: AGENT_MODELS });
   send(ws, { type: 'thinking_budget', budget: ws.thinkingBudget });
+  send(ws, { type: 'activation_word', word: ws.activationWord });
+  send(ws, { type: 'max_steps', steps: ws.maxSteps });
   send(ws, { type: 'status', state: 'listening' });
 
   ws.on('message', (data, isBinary) => {
@@ -328,6 +335,18 @@ wss.on('connection', ws => {
       if (msg.type === 'set_thinking_budget') {
         ws.thinkingBudget = clampThinkingBudget(msg.budget);
         send(ws, { type: 'thinking_budget', budget: ws.thinkingBudget });
+      }
+      if (msg.type === 'set_activation_word' && typeof msg.word === 'string') {
+        const w = msg.word.toLowerCase().replace(/\s+/g, ' ').trim().slice(0, 30);
+        if (w) {
+          ws.activationWord = w;
+          send(ws, { type: 'activation_word', word: ws.activationWord });
+        }
+      }
+      if (msg.type === 'set_max_steps') {
+        const n = parseInt(msg.steps);
+        ws.maxSteps = (n > 0 && n <= 100) ? n : 0;
+        send(ws, { type: 'max_steps', steps: ws.maxSteps });
       }
       if (msg.type === 'approval' && msg.id && pendingApprovals.has(msg.id)) {
         pendingApprovals.get(msg.id)({ approved: !!msg.approved, risk: msg.approved ? 'risky' : 'denied' });

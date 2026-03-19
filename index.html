@@ -28,6 +28,7 @@
   <header class="flex items-center justify-between px-5 py-3 border-b border-gray-800 bg-gray-950 shrink-0">
     <div class="flex items-center gap-2">
       <span class="text-lg font-bold text-blue-400">supercli-STS-agent</span>
+      <span class="text-[10px] px-1.5 py-0.5 rounded border border-orange-500/50 text-orange-400 font-semibold bg-orange-950/20">POC</span>
       <span class="text-xs px-2 py-0.5 rounded bg-green-900 text-green-300">STS</span>
     </div>
     <div class="flex items-center gap-3">
@@ -48,9 +49,26 @@
         <option value="Русский">RU</option>
       </select>
       <div class="flex items-center gap-1">
-        <span class="text-xs text-gray-500">think</span>
+        <span class="text-xs text-gray-500" title="Activation word">wake</span>
+        <input id="wake-inp" type="text" value="mimo" maxlength="30" onchange="setActivationWord(this.value)" class="w-20 bg-gray-800 text-gray-300 text-xs border border-gray-700 rounded px-2 py-1" title="Activation word for voice commands">
+      </div>
+      <div class="flex items-center gap-1">
+        <span class="text-xs text-gray-500" title="Toggle thinking on/off">
+          <input id="think-toggle" type="checkbox" checked onchange="toggleThinking(this.checked)" class="w-3 h-3 accent-blue-500 cursor-pointer">
+          think
+        </span>
         <input id="think-range" type="range" min="0" max="4096" step="256" value="2048" onchange="setThinkingBudget(this.value)" class="w-16 h-1 accent-blue-500 cursor-pointer">
         <span id="think-val" class="text-xs text-gray-400 w-8 text-right">2048</span>
+      </div>
+      <div class="flex items-center gap-1" title="Max agentic steps per turn (0=unlimited)">
+        <span class="text-xs text-gray-500">steps</span>
+        <select id="steps-sel" onchange="setMaxSteps(this.value)" class="bg-gray-800 text-gray-300 text-xs border border-gray-700 rounded px-1 py-1 cursor-pointer">
+          <option value="0">∞</option>
+          <option value="5">5</option>
+          <option value="10">10</option>
+          <option value="20">20</option>
+          <option value="50">50</option>
+        </select>
       </div>
       <div class="flex gap-1" id="mode-sel">
         <button class="mode-btn text-red-400" data-mode="ask" onclick="setMode('ask')">Ask</button>
@@ -63,7 +81,7 @@
     </div>
   </header>
   <main class="flex-1 flex flex-col overflow-hidden">
-    <div class="flex items-center justify-center py-6 shrink-0">
+    <div id="mic-container" class="flex items-center justify-center py-6 shrink-0">
       <button id="mic" class="w-20 h-20 rounded-full bg-gray-800 border-2 border-gray-600 flex items-center justify-center transition-all hover:border-blue-500 active:scale-95 select-none" title="Push to talk (or let VAD auto-detect)">
         <svg id="mic-icon" class="w-8 h-8 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z"/></svg>
       </button>
@@ -95,11 +113,20 @@ function md(t){return t.replace(/```(\w*)\n([\s\S]*?)```/g,(_,l,c)=>'<pre class=
 const $=id=>document.getElementById(id),msgs=$('msgs'),inp=$('inp'),btn=$('btn'),sts=$('sts'),dot=$('dot'),lat=$('lat'),micBtn=$('mic'),micIcon=$('mic-icon'),wfC=$('wf'),wfX=wfC.getContext('2d');
 let ws,H=[],audioCtx,analyser,procNode,micStream,recording=false,recBuf=[],silenceMs=0,hasSpoken=false,rmsHist=[],smRms=0,currentSource=null,pendingApprovalId=null;
 const SR=16000,SPEAK_TH=0.02,SILE_TH=0.01,SILE_MAX=800,MAX_REC=60000;
+const WAKE_STORAGE_KEY='mimo-agent-activation-word';
+const THINK_STORAGE_KEY='mimo-agent-thinking-budget';
+const STEPS_STORAGE_KEY='mimo-agent-max-steps';
 
 function setMode(m){if(!ws||ws.readyState!==1)return;ws.send(JSON.stringify({type:'set_mode',mode:m}))}
 function setLang(l){if(!ws||ws.readyState!==1)return;ws.send(JSON.stringify({type:'set_lang',lang:l}))}
 function setAgentModel(model){if(!ws||ws.readyState!==1)return;ws.send(JSON.stringify({type:'set_agent_model',model}))}
-function setThinkingBudget(v){const n=Number(v)||0;const val=Math.max(0,Math.min(4096,Math.round(n/256)*256));const tv=$('think-val'),tr=$('think-range');if(tv)tv.textContent=val;if(tr)tr.value=val;if(!ws||ws.readyState!==1)return;ws.send(JSON.stringify({type:'set_thinking_budget',budget:val}))}
+function setThinkingBudget(v){const n=Number(v)||0;const val=Math.max(0,Math.min(4096,Math.round(n/256)*256));const tv=$('think-val'),tr=$('think-range'),tt=$('think-toggle');if(tv)tv.textContent=val===0?'off':val;if(tr)tr.value=val;if(tt)tt.checked=val>0;try{localStorage.setItem(THINK_STORAGE_KEY,val)}catch{}if(!ws||ws.readyState!==1)return;ws.send(JSON.stringify({type:'set_thinking_budget',budget:val}))}
+function toggleThinking(on){setThinkingBudget(on?2048:0)}
+function getStoredThinkingBudget(){try{const v=parseInt(localStorage.getItem(THINK_STORAGE_KEY));return isNaN(v)?2048:Math.max(0,Math.min(4096,Math.round(v/256)*256))}catch{return 2048}}
+function getStoredActivationWord(){try{const v=(localStorage.getItem(WAKE_STORAGE_KEY)||'').toLowerCase().replace(/\s+/g,' ').trim();return v||'mimo'}catch{return'mimo'}}
+function setActivationWord(v){const word=(v||'').toLowerCase().replace(/\s+/g,' ').trim().slice(0,30);if(!word){const inp=$('wake-inp');if(inp)inp.value=getStoredActivationWord();return}try{localStorage.setItem(WAKE_STORAGE_KEY,word)}catch{}const inp=$('wake-inp');if(inp)inp.value=word;if(!ws||ws.readyState!==1)return;ws.send(JSON.stringify({type:'set_activation_word',word}))}
+function getStoredMaxSteps(){try{return parseInt(localStorage.getItem(STEPS_STORAGE_KEY))||0}catch{return 0}}
+function setMaxSteps(v){const steps=parseInt(v)||0;const clamped=(steps>0&&steps<=100)?steps:0;try{localStorage.setItem(STEPS_STORAGE_KEY,clamped)}catch{}const sel=$('steps-sel');if(sel)sel.value=clamped;if(!ws||ws.readyState!==1)return;ws.send(JSON.stringify({type:'set_max_steps',steps:clamped}))}
 function updateModeUI(m){document.querySelectorAll('.mode-btn').forEach(b=>b.classList.toggle('active',b.dataset.mode===m))}
 function respondApproval(ok){
   if(!pendingApprovalId||!ws||ws.readyState!==1)return;
@@ -114,27 +141,41 @@ function showApproval(d){
   $('approval-overlay').classList.remove('hidden');
 }
 
+let actualSR=SR;
 async function startAudio(){
   try{
-    micStream=await navigator.mediaDevices.getUserMedia({audio:{sampleRate:SR,channelCount:1}});
-    audioCtx=new(window.AudioContext||window.webkitAudioContext)({sampleRate:SR});
+    micStream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true}});
+    actualSR=micStream.getAudioTracks()[0]?.getSettings()?.sampleRate||new(window.AudioContext||window.webkitAudioContext)().sampleRate||48000;
+    audioCtx=new(window.AudioContext||window.webkitAudioContext)({sampleRate:actualSR});
     const src=audioCtx.createMediaStreamSource(micStream);
     analyser=audioCtx.createAnalyser();analyser.fftSize=256;src.connect(analyser);
     procNode=audioCtx.createScriptProcessor(4096,1,1);
     src.connect(procNode);procNode.connect(audioCtx.destination);
     procNode.onaudioprocess=e=>{
       const s=e.inputBuffer.getChannelData(0);drawWf();vad(s);
-      if(recording){recBuf.push(new Float32Array(s));if(recBuf.length*4096/SR>MAX_REC)stopRec()}
+      if(recording){recBuf.push(new Float32Array(s));if(recBuf.length*4096/actualSR>MAX_REC)stopRec()}
     };
     setSts('listening','#22c55e');
-  }catch(e){setSts('mic denied','#ef4444');console.error(e)}
+  }catch(e){
+    const msg=e.name==='NotFoundError'?'no microphone found':e.name==='NotAllowedError'?'mic blocked by browser':e.message;
+    setSts(msg,'#ef4444');
+    const mc=$('mic-container');if(mc)mc.classList.add('hidden');
+    const wf=$('wf');if(wf)wf.classList.add('hidden');
+    console.error('Audio init error:',e);
+  }
+}
+function resampleTo16k(buf,srcRate){
+  if(srcRate===SR)return buf;
+  const ratio=srcRate/SR,len=Math.round(buf.length*ratio),out=new Float32Array(len);
+  for(let i=0;i<len;i++){const p=i/ratio,lo=Math.floor(p),hi=Math.min(lo+1,buf.length-1);out[i]=buf[lo]+(p-lo)*(buf[hi]-buf[lo])}
+  return out;
 }
 function vad(samples){
   let sum=0;for(let i=0;i<samples.length;i++)sum+=samples[i]*samples[i];
   const rms=Math.sqrt(sum/samples.length);
   smRms=0.3*smRms+0.7*rms;rmsHist.push(smRms);if(rmsHist.length>300)rmsHist.shift();
   if(!recording){if(smRms>SPEAK_TH)startRec()}
-  else{if(smRms>SILE_TH){hasSpoken=true;silenceMs=0}else if(hasSpoken){silenceMs+=4096/SR*1000;if(silenceMs>SILE_MAX)stopRec()}}
+  else{if(smRms>SILE_TH){hasSpoken=true;silenceMs=0}else if(hasSpoken){silenceMs+=4096/actualSR*1000;if(silenceMs>SILE_MAX)stopRec()}}
 }
 function startRec(){recording=true;recBuf=[];silenceMs=0;hasSpoken=false;micBtn.classList.add('ring-2','ring-red-500','mic-active');micIcon.classList.remove('text-gray-400');micIcon.classList.add('text-red-400')}
 function stopRec(){
@@ -142,7 +183,8 @@ function stopRec(){
   if(!recBuf.length||!ws||ws.readyState!==1)return;
   let tl=0;recBuf.forEach(b=>tl+=b.length);
   const pcm=new Float32Array(tl);let off=0;recBuf.forEach(b=>{pcm.set(b,off);off+=b.length});
-  const i16=new Int16Array(pcm.length);for(let i=0;i<pcm.length;i++){const s=Math.max(-1,Math.min(1,pcm[i]));i16[i]=s<0?s*0x8000:s*0x7FFF}
+  const resampled=resampleTo16k(pcm,actualSR);
+  const i16=new Int16Array(resampled.length);for(let i=0;i<resampled.length;i++){const s=Math.max(-1,Math.min(1,resampled[i]));i16[i]=s<0?s*0x8000:s*0x7FFF}
   ws.send(i16.buffer);
 }
 function playB64(b64){
@@ -163,7 +205,9 @@ function drawWf(){
 function setSts(t,c){sts.textContent=t;dot.className='w-2 h-2 rounded-full '+(c||'bg-gray-500')}
 function setMetrics(m){
   if(!lat||!m)return;
-  const parts=[`total ${m.total_ms||0}ms`,`think ${m.think_ms||0}ms (${m.thinking_budget??'?' }tok)`];
+  const budget=m.thinking_budget??0;
+  const budgetStr=budget===0?'off':`${budget}tok`;
+  const parts=[`total ${m.total_ms||0}ms`,`agent ${m.agent_ms||0}ms (${budgetStr})`];
   if(m.agent_model_effective)parts.push(`model ${m.agent_model_effective.replace('mimo-v2-','')}`);
   if(m.origin==='voice'){
     parts.push(`stt ${m.transcribe_ms||0}ms (${m.stt_provider||'mimo'})`);
@@ -175,7 +219,15 @@ function setMetrics(m){
 }
 function conn(){
   ws=new WebSocket('ws://'+location.host+'/ws');
-  ws.onopen=()=>startAudio();
+  ws.onopen=()=>{
+    const word=getStoredActivationWord();const inp=$('wake-inp');if(inp)inp.value=word;
+    const budget=getStoredThinkingBudget();setThinkingBudget(budget);
+    const steps=getStoredMaxSteps();setMaxSteps(steps);
+    if(ws.readyState===1)ws.send(JSON.stringify({type:'set_activation_word',word}));
+    if(ws.readyState===1)ws.send(JSON.stringify({type:'set_thinking_budget',budget}));
+    if(ws.readyState===1)ws.send(JSON.stringify({type:'set_max_steps',steps}));
+    startAudio()
+  };
   ws.onclose=()=>{setSts('disconnected','#ef4444');setTimeout(conn,3000)};
   ws.onerror=()=>setSts('error','#ef4444');
   ws.onmessage=e=>{
@@ -197,7 +249,9 @@ function conn(){
       case'mode':updateModeUI(d.mode);break;
       case'lang':{const sel=$('lang-sel');if(sel)sel.value=d.lang;break;}
       case'agent_model':{const sel=$('model-sel');if(sel)sel.value=d.model;break;}
-      case'thinking_budget':{const tr=$('think-range'),tv=$('think-val');if(tr)tr.value=d.budget;if(tv)tv.textContent=d.budget;break;}
+      case'thinking_budget':{const tr=$('think-range'),tv=$('think-val');if(tr)tr.value=d.budget;if(tv)tv.textContent=d.budget===0?'off':d.budget;break;}
+      case'activation_word':{const inp=$('wake-inp');if(inp)inp.value=d.word;try{localStorage.setItem(WAKE_STORAGE_KEY,d.word)}catch{}break;}
+      case'max_steps':{const sel=$('steps-sel');if(sel)sel.value=d.steps;break;}
       case'cmd_approval':showApproval(d);break;
       case'blocked':setOut(d.tool_call_id,'🚫 BLOCKED: '+d.message);break;
       case'metrics':setMetrics(d.metrics);break;
