@@ -1,0 +1,12 @@
+{
+  "name": "mimo-agent",
+  "version": "1.0.0",
+  "description": "MiMo agent web UI with supercli command execution",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "ws": "^8.19.0"
+  }
+}
