@@ -8,7 +8,7 @@
     body{background:#0a0a0f;color:#e2e8f0;font-family:ui-monospace,monospace}
     ::-webkit-scrollbar{width:6px}::-webkit-scrollbar-track{background:transparent}::-webkit-scrollbar-thumb{background:#333;border-radius:3px}
     .think{color:#6b7280;font-style:italic;font-size:.82rem;border-left:2px solid #374151;padding-left:8px;margin:4px 0}
-    .card{background:#111827;border:1px solid #1e293b;border-radius:6px;margin:6px 0;font-size:.82rem}
+    .card{background:#111827;border:1px solid #1e293b;border-radius:6px;margin:6px 0;font-size:.82rem;overflow:hidden}
     .card-h{padding:6px 10px;border-bottom:1px solid #1e293b;display:flex;justify-content:space-between;align-items:center}
     .card-b{padding:8px 10px;max-height:300px;overflow-y:auto}.card-b pre{margin:0;white-space:pre-wrap;word-break:break-word}
     .err{color:#f87171}.ok{color:#4ade80}
@@ -16,6 +16,12 @@
     #inp:focus{outline:none;box-shadow:0 0 0 2px #3b82f6}
     @keyframes pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.15)}}
     .mic-active{animation:pulse .8s ease-in-out infinite}
+    .mode-btn{padding:2px 8px;border-radius:4px;font-size:.7rem;font-weight:600;cursor:pointer;border:1px solid transparent;transition:all .15s}
+    .mode-btn.active{border-color:currentColor}
+    .mode-btn:not(.active){opacity:.4}
+    .risk-safe{border-left:3px solid #22c55e}.risk-risky{border-left:3px solid #f59e0b}.risk-blocked{border-left:3px solid #ef4444}
+    .approval-overlay{position:fixed;inset:0;background:rgba(0,0,0,.7);display:flex;align-items:center;justify-content:center;z-index:50}
+    .approval-box{background:#1e293b;border:1px solid #334155;border-radius:12px;padding:24px;max-width:480px;width:90%}
   </style>
 </head>
 <body class="flex flex-col h-screen">
@@ -24,7 +30,12 @@
       <span class="text-lg font-bold text-blue-400">mimo-agent</span>
       <span class="text-xs px-2 py-0.5 rounded bg-green-900 text-green-300">STS</span>
     </div>
-    <div class="flex items-center gap-2">
+    <div class="flex items-center gap-3">
+      <div class="flex gap-1" id="mode-sel">
+        <button class="mode-btn text-red-400" data-mode="ask" onclick="setMode('ask')">Ask</button>
+        <button class="mode-btn text-orange-400" data-mode="turbo" onclick="setMode('turbo')">Turbo</button>
+        <button class="mode-btn text-green-400" data-mode="yolo" onclick="setMode('yolo')">YOLO</button>
+      </div>
       <span id="dot" class="w-2 h-2 rounded-full bg-gray-500"></span>
       <span id="sts" class="text-xs text-gray-500">connecting...</span>
     </div>
@@ -44,13 +55,39 @@
       <button id="btn" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors h-[38px]">Send</button>
     </div>
   </footer>
+  <div id="approval-overlay" class="approval-overlay hidden">
+    <div class="approval-box">
+      <div class="text-xs text-gray-400 mb-1">Command requires approval</div>
+      <div id="appr-risk" class="text-xs font-bold mb-2"></div>
+      <pre id="appr-cmd" class="bg-gray-900 rounded p-3 text-sm text-green-300 mb-4 overflow-x-auto"></pre>
+      <div class="flex gap-2 justify-end">
+        <button onclick="respondApproval(false)" class="px-4 py-2 rounded-lg text-sm bg-gray-700 hover:bg-gray-600 text-gray-200">Deny</button>
+        <button onclick="respondApproval(true)" class="px-4 py-2 rounded-lg text-sm bg-green-700 hover:bg-green-600 text-white font-medium">Approve</button>
+      </div>
+    </div>
+  </div>
 <script>
 const E=s=>{const d=document.createElement('div');d.textContent=s;return d.innerHTML};
 function hl(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}
 function md(t){return t.replace(/```(\w*)\n([\s\S]*?)```/g,(_,l,c)=>'<pre class="bg-gray-900 rounded p-2 my-1 overflow-x-auto text-xs"><code class="text-green-300">'+hl(c)+'</code></pre>').replace(/`([^`]+)`/g,(_,c)=>'<code class="bg-gray-800 px-1 rounded text-green-300 text-xs">'+hl(c)+'</code>').replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>').replace(/\n/g,'<br>')}
 const $=id=>document.getElementById(id),msgs=$('msgs'),inp=$('inp'),btn=$('btn'),sts=$('sts'),dot=$('dot'),micBtn=$('mic'),micIcon=$('mic-icon'),wfC=$('wf'),wfX=wfC.getContext('2d');
-let ws,H=[],audioCtx,analyser,procNode,micStream,recording=false,recBuf=[],silenceMs=0,hasSpoken=false,rmsHist=[],smRms=0;
+let ws,H=[],audioCtx,analyser,procNode,micStream,recording=false,recBuf=[],silenceMs=0,hasSpoken=false,rmsHist=[],smRms=0,currentSource=null,pendingApprovalId=null;
 const SR=16000,SPEAK_TH=0.02,SILE_TH=0.01,SILE_MAX=800,MAX_REC=60000;
+
+function setMode(m){if(!ws||ws.readyState!==1)return;ws.send(JSON.stringify({type:'set_mode',mode:m}))}
+function updateModeUI(m){document.querySelectorAll('.mode-btn').forEach(b=>b.classList.toggle('active',b.dataset.mode===m))}
+function respondApproval(ok){
+  if(!pendingApprovalId||!ws||ws.readyState!==1)return;
+  ws.send(JSON.stringify({type:'approval',id:pendingApprovalId,approved:ok}));
+  pendingApprovalId=null;$('approval-overlay').classList.add('hidden');
+}
+function showApproval(d){
+  pendingApprovalId=d.id;
+  $('appr-cmd').textContent=d.arguments?.command||JSON.stringify(d.arguments);
+  const r=$('appr-risk');r.textContent=d.risk==='risky'?'⚠ RISKY COMMAND':'⚠ COMMAND';
+  r.className='text-xs font-bold mb-2 '+(d.risk==='risky'?'text-orange-400':'text-yellow-400');
+  $('approval-overlay').classList.remove('hidden');
+}
 
 async function startAudio(){
   try{
@@ -67,7 +104,6 @@ async function startAudio(){
     setSts('listening','#22c55e');
   }catch(e){setSts('mic denied','#ef4444');console.error(e)}
 }
-
 function vad(samples){
   let sum=0;for(let i=0;i<samples.length;i++)sum+=samples[i]*samples[i];
   const rms=Math.sqrt(sum/samples.length);
@@ -75,9 +111,7 @@ function vad(samples){
   if(!recording){if(smRms>SPEAK_TH)startRec()}
   else{if(smRms>SILE_TH){hasSpoken=true;silenceMs=0}else if(hasSpoken){silenceMs+=4096/SR*1000;if(silenceMs>SILE_MAX)stopRec()}}
 }
-
 function startRec(){recording=true;recBuf=[];silenceMs=0;hasSpoken=false;micBtn.classList.add('ring-2','ring-red-500','mic-active');micIcon.classList.remove('text-gray-400');micIcon.classList.add('text-red-400')}
-
 function stopRec(){
   recording=false;micBtn.classList.remove('ring-2','ring-red-500','mic-active');micIcon.classList.add('text-gray-400');micIcon.classList.remove('text-red-400');
   if(!recBuf.length||!ws||ws.readyState!==1)return;
@@ -86,13 +120,13 @@ function stopRec(){
   const i16=new Int16Array(pcm.length);for(let i=0;i<pcm.length;i++){const s=Math.max(-1,Math.min(1,pcm[i]));i16[i]=s<0?s*0x8000:s*0x7FFF}
   ws.send(i16.buffer);
 }
-
 function playB64(b64){
-  if(!audioCtx)return;const raw=atob(b64),buf=new Uint8Array(raw.length);
+  if(!audioCtx)return;
+  if(currentSource){try{currentSource.stop()}catch{};currentSource=null}
+  const raw=atob(b64),buf=new Uint8Array(raw.length);
   for(let i=0;i<raw.length;i++)buf[i]=raw.charCodeAt(i);
-  audioCtx.decodeAudioData(buf.buffer).then(ab=>{const src=audioCtx.createBufferSource();src.buffer=ab;src.connect(audioCtx.destination);src.start()}).catch(()=>{});
+  audioCtx.decodeAudioData(buf.buffer).then(ab=>{const src=audioCtx.createBufferSource();src.buffer=ab;src.connect(audioCtx.destination);currentSource=src;src.start();src.onended=()=>{if(currentSource===src)currentSource=null}}).catch(()=>{});
 }
-
 function drawWf(){
   if(!analyser)return;const d=new Uint8Array(analyser.frequencyBinCount);analyser.getByteTimeDomainData(d);
   const w=wfC.width=wfC.offsetWidth,h=wfC.height=wfC.offsetHeight;wfX.clearRect(0,0,w,h);
@@ -101,9 +135,7 @@ function drawWf(){
   for(let i=0;i<d.length;i++){const y=d[i]/128*h/2;i===0?wfX.moveTo(x,y):wfX.lineTo(x,y);x+=sl}
   wfX.lineTo(w,h/2);wfX.stroke();
 }
-
 function setSts(t,c){sts.textContent=t;dot.className='w-2 h-2 rounded-full '+(c||'bg-gray-500')}
-
 function conn(){
   ws=new WebSocket('ws://'+location.host+'/ws');
   ws.onopen=()=>startAudio();
@@ -114,26 +146,29 @@ function conn(){
     switch(d.type){
       case'status':
         if(d.state==='listening')setSts('listening','#22c55e');
-        else if(d.state==='thinking')setSts('thinking','#3b82f6');
+        else if(d.state==='transcribing'){setSts('transcribing','#eab308');if(currentSource){try{currentSource.stop()}catch{};currentSource=null}}
+        else if(d.state==='thinking'){setSts('thinking','#3b82f6');if(currentSource){try{currentSource.stop()}catch{};currentSource=null}}
         else if(d.state==='speaking')setSts('speaking','#f59e0b');
         break;
       case'thinking':{let c=document.querySelector('.think:last-of-type');if(!c){const m=mkAsst('');c=document.createElement('div');c.className='think';m.querySelector('.msg').appendChild(c)}c.innerHTML+=d.content;break}
+      case'transcript':addM('user','[voice] '+d.content);break;
       case'content':mkAsst(d.content);break;
       case'tool_call':mkCard(d.id,d.arguments);break;
       case'tool_result':setOut(d.tool_call_id,d.content);break;
       case'audio':playB64(d.data);break;
       case'error':mkAsst('**Error:** '+E(d.message));break;
+      case'mode':updateModeUI(d.mode);break;
+      case'cmd_approval':showApproval(d);break;
+      case'blocked':setOut(d.tool_call_id,'🚫 BLOCKED: '+d.message);break;
     }
     sc();
   };
 }
-
 function addM(role,txt){const d=document.createElement('div');d.className='flex'+(role==='user'?' justify-end':'');const b=document.createElement('div');b.className='max-w-[85%] rounded-lg px-4 py-2'+(role==='user'?' bg-blue-600 text-white':' bg-gray-800 text-gray-100');b.innerHTML='<div class="msg text-sm leading-relaxed">'+md(txt)+'</div>';d.appendChild(b);msgs.appendChild(d);sc();return d}
 function mkAsst(t){const d=addM('assistant',t);H.push({role:'assistant',content:d.querySelector('.msg')?.textContent||''});return d}
 function mkCard(id,a){const c=document.createElement('div');c.className='card';c.id='tc-'+id;const cmd=a.command||JSON.stringify(a);c.innerHTML='<div class="card-h"><span class="text-blue-400 text-xs">$ '+E(cmd)+'</span><button class="text-gray-500 hover:text-white text-xs" onclick="navigator.clipboard.writeText(this.closest(\'.card\').querySelector(\'.card-b pre\').textContent)">copy</button></div><div class="card-b"><pre class="text-gray-300"><span class="text-gray-500">running...</span></pre></div>';msgs.appendChild(c);sc()}
-function setOut(id,t){const c=document.getElementById('tc-'+id);if(!c)return;const p=c.querySelector('.card-b pre');if(!p)return;let h='';for(const l of t.split('\n')){if(l.startsWith('EXIT:'))h+='<span class="'+(l.includes('0')?'ok':'err')+'">'+E(l)+'</span>\n';else h+=E(l)+'\n'}p.innerHTML=h}
+function setOut(id,t){const c=document.getElementById('tc-'+id);if(!c)return;const p=c.querySelector('.card-b pre');if(!p)return;let h='';for(const l of t.split('\n')){if(l.startsWith('EXIT:'))h+='<span class="'+(l.includes('0')?'ok':'err')+'">'+E(l)+'</span>\n';else if(l.startsWith('BLOCKED:'))h+='<span class="err">'+E(l)+'</span>\n';else h+=E(l)+'\n'}p.innerHTML=h}
 function sc(){msgs.scrollTop=msgs.scrollHeight}
-
 function sendText(){const t=inp.value.trim();if(!t||!ws||ws.readyState!==1)return;addM('user',t);H.push({role:'user',content:t});ws.send(JSON.stringify({type:'text',text:t}));inp.value='';inp.style.height='auto'}
 btn.addEventListener('click',sendText);
 inp.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();sendText()}});
